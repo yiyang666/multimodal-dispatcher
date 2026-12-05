@@ -21,6 +21,57 @@ class DownloadTests(unittest.TestCase):
     revision = "a" * 40
     data = b"GGUF test fixture\x00\x01"
 
+    def test_parallel_command_preserves_interface_and_partial_name(self):
+        args = SimpleNamespace(connections=8, interface="test-wired")
+        partial = Path("/tmp/model.gguf.part")
+        command = downloader.download_command(args, partial, "https://example.org/model.gguf")
+        self.assertEqual(command[0], "aria2c")
+        for value in ("--interface=test-wired", "--split=8", "--max-connection-per-server=8",
+                      "--out=model.gguf.part", "--continue=true", "--auto-file-renaming=false",
+                      "--allow-overwrite=false", "--all-proxy=", "--check-certificate=true"):
+            self.assertIn(value, command)
+
+    def test_parallel_files_are_verified_before_promotion(self):
+        def command(args):
+            if args[0] == "curl":
+                output = Path(args[args.index("--output") + 1])
+                output.write_text(json.dumps(self.metadata()))
+            else:
+                self.assertEqual(args[0], "aria2c")
+                directory = Path(next(value.split("=", 1)[1] for value in args if value.startswith("--dir=")))
+                name = next(value.split("=", 1)[1] for value in args if value.startswith("--out="))
+                (directory / name).write_bytes(self.data)
+            return subprocess.CompletedProcess(args, 0)
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.invoke(directory, command, ("--connections", "8"))
+            for name in downloader.FILES:
+                self.assertEqual((directory / name).read_bytes(), self.data)
+
+    def test_sparse_parallel_partial_resumes_with_control_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            manifest = {"repo": downloader.REPO, "revision": self.revision, "files": [
+                {"name": name, "size": len(self.data), "sha256": hashlib.sha256(self.data).hexdigest()}
+                for name in downloader.FILES
+            ]}
+            (directory / "download-manifest.json").write_text(json.dumps(manifest))
+            for name in downloader.FILES[1:]:
+                (directory / name).write_bytes(self.data)
+            partial = directory / (downloader.FILES[0] + ".part")
+            partial.write_bytes(bytes(len(self.data)))
+            control = partial.with_name(partial.name + ".aria2")
+            control.touch()
+            with self.assertRaisesRegex(SystemExit, "Parallel partial requires"):
+                self.invoke(directory, lambda args: self.fail("must not start curl"))
+            def command(args):
+                self.assertEqual(args[0], "aria2c")
+                partial.write_bytes(self.data)
+                control.unlink()
+                return subprocess.CompletedProcess(args, 0)
+            self.invoke(directory, command, ("--connections", "8"))
+            self.assertTrue((directory / downloader.FILES[0]).exists())
+
     def metadata(self):
         return {
             "sha": self.revision,

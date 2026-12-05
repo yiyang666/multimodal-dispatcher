@@ -31,12 +31,32 @@ def curl_base(interface):
     ]
 
 
+def download_command(args, partial, url):
+    if args.connections == 1:
+        return curl_base(args.interface) + [
+            "--show-error", "--continue-at", "-", "--retry", "2", "--retry-delay", "3",
+            "--speed-limit", "262144", "--speed-time", "90", "--output", str(partial), url,
+        ]
+    return [
+        "aria2c", f"--interface={args.interface}", "--all-proxy=", "--http-proxy=", "--https-proxy=",
+        f"--dir={partial.parent}", f"--out={partial.name}",
+        "--continue=true", "--auto-file-renaming=false", "--allow-overwrite=false",
+        "--file-allocation=none", f"--split={args.connections}",
+        f"--max-connection-per-server={args.connections}", "--min-split-size=16M",
+        "--connect-timeout=15", "--timeout=60", "--max-tries=3", "--retry-wait=3",
+        "--lowest-speed-limit=256K", "--check-certificate=true",
+        "--summary-interval=10", "--console-log-level=notice", "--download-result=hide", url,
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--interface", required=True, help="Server download interface")
     parser.add_argument("--revision", help="Optional full HF commit SHA; pinned on first run")
     parser.add_argument("--endpoint", action="append", help="Ordered HTTPS endpoints")
+    parser.add_argument("--connections", type=int, default=1, choices=range(1, 17),
+                        metavar="1..16", help="Use aria2c for parallel ranges when greater than 1")
     args = parser.parse_args()
     endpoints = args.endpoint or ["https://huggingface.co", "https://hf-mirror.com"]
     endpoints = [value.rstrip("/") for value in endpoints]
@@ -46,6 +66,8 @@ def main():
         parser.error("revision must be a full 40-character HF commit SHA")
     if not shutil.which("curl"):
         parser.error("curl is required")
+    if args.connections > 1 and not shutil.which("aria2c"):
+        parser.error("aria2c is required for --connections greater than 1")
     args.output.mkdir(parents=True, exist_ok=True)
     manifest_path = args.output / "download-manifest.json"
     if manifest_path.exists():
@@ -93,7 +115,10 @@ def main():
             print(f"Verified existing {target.name}", flush=True)
             continue
         partial = target.with_suffix(target.suffix + ".part")
-        if partial.exists() and partial.stat().st_size == item["size"]:
+        aria_control = partial.with_name(partial.name + ".aria2")
+        if aria_control.exists() and args.connections == 1:
+            raise SystemExit(f"Parallel partial requires --connections > 1; preserve control file: {aria_control}")
+        if partial.exists() and partial.stat().st_size == item["size"] and not aria_control.exists():
             if sha256(partial) != item["sha256"]:
                 raise SystemExit(f"Completed partial failed SHA256; preserved for inspection: {partial}")
             partial.replace(target)
@@ -102,10 +127,7 @@ def main():
         for endpoint in endpoints:
             print(f"Downloading {target.name} through {endpoint}", flush=True)
             url = f"{endpoint}/{REPO}/resolve/{manifest['revision']}/{target.name}"
-            result = subprocess.run(curl_base(args.interface) + [
-                "--show-error", "--continue-at", "-", "--retry", "2", "--retry-delay", "3",
-                "--speed-limit", "262144", "--speed-time", "90", "--output", str(partial), url,
-            ])
+            result = subprocess.run(download_command(args, partial, url))
             if result.returncode == 0:
                 if partial.stat().st_size != item["size"] or sha256(partial) != item["sha256"]:
                     raise SystemExit(f"Downloaded file failed SHA256; preserved for inspection: {partial}")
