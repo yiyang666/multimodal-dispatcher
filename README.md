@@ -139,6 +139,7 @@ docker compose up -d --build
 - [`modelctl` 使用手册](docs/cli.md)：日常查看、切换、释放和排障。
 - [架构设计](docs/architecture.md)：调度状态、并发边界和后端适配方式。
 - [视频生成接口](docs/video.md)：异步提交、状态查询、结果下载和工作流模板。
+- [Qwen4 GGUF 部署](docs/qwen4.md)：固定版本、网卡绑定下载、单卡配置和验收。
 - [运维手册](docs/operations.md)：升级、日志、空闲策略和常见故障。
 
 ## 安全边界

@@ -1,0 +1,74 @@
+# Set QWEN4_LLAMA_IMAGE to a tested CUDA13 image@sha256 digest with Qwen4 support.
+# Keep these environment-specific values outside Git.
+services:
+  qwen4-server:
+    image: "${QWEN4_LLAMA_IMAGE:?set a tested llama.cpp CUDA13 image digest}"
+    container_name: "${QWEN4_CONTAINER:-qwen4-server}"
+    restart: "no"
+    init: true
+    gpus: all
+    shm_size: 8gb
+    mem_limit: 64g
+    stop_grace_period: 60s
+    ports:
+      - "127.0.0.1:${QWEN4_LOCAL_PORT:-8081}:8080"
+    volumes:
+      - type: bind
+        source: "${QWEN4_MODELS:?set the verified model directory}"
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - --model
+      - /models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
+      - --mmproj
+      - /models/mmproj-Qwen4-35B-A3B-Q8_0.gguf
+      - --alias
+      - qwen4-35b-a3b
+      - --ctx-size
+      - "${QWEN4_CONTEXT:-32768}"
+      - --parallel
+      - "1"
+      - --n-gpu-layers
+      - "99"
+      - --load-mode
+      - mmap
+      - --lazy-mode
+      - "on"
+      - --override-tensor
+      - per_layer_token_embd=CPU
+      - --flash-attn
+      - "on"
+      - --cache-type-k
+      - q8_0
+      - --cache-type-v
+      - q8_0
+      - --threads
+      - "16"
+      - --threads-batch
+      - "32"
+      - --jinja
+      - --chat-template-kwargs
+      - '{"reasoning_effort":"low"}'
+      - --temp
+      - "1.0"
+      - --top-p
+      - "0.95"
+      - --top-k
+      - "20"
+      - --min-p
+      - "0"
+      - --repeat-penalty
+      - "1"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    networks:
+      - backplane
+
+networks:
+  backplane:
+    name: llm-backplane
+    external: true

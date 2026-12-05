@@ -3,13 +3,43 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 
 from fastapi import HTTPException
 
-from dispatcher.main import Model, Scheduler, _replace_workflow_values, load_models
+from dispatcher.main import (
+    Model, Scheduler, _replace_workflow_values, load_models, video_generation,
+)
+
+
+class VideoUploadFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_network_failure_releases_reserved_request(self) -> None:
+        model = Model(
+            "video", "comfyui", True, "comfy", "http://comfy", "/health",
+            i2v_video_workflow="unused.json", capabilities=("video_generation",),
+        )
+        scheduler = SimpleNamespace(
+            activate=AsyncMock(return_value=model), finish_request=Mock(),
+        )
+        request = SimpleNamespace(
+            json=AsyncMock(return_value={
+                "model": "video", "prompt": "test", "image": "aW1hZ2U=",
+            }),
+            app=SimpleNamespace(state=SimpleNamespace(scheduler=scheduler, proxy=object())),
+        )
+        with patch(
+            "dispatcher.main._comfy_upload_image",
+            new=AsyncMock(side_effect=httpx.ConnectError("backend unreachable")),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await video_generation(request)
+        self.assertEqual(raised.exception.status_code, 502)
+        scheduler.finish_request.assert_called_once_with()
 
 
 class FakeDocker:

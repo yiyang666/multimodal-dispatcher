@@ -1,4 +1,15 @@
 models:
+  qwen4-agent-example:
+    kind: llamacpp
+    enabled: false
+    container: qwen4-server
+    base_url: http://qwen4-server:8080
+    readiness_path: /health
+    upstream_model: qwen4-35b-a3b
+    release: stop
+    idle_timeout_seconds: 300
+    capabilities: [text, vision]
+
   agent-6000ada:
     kind: vllm
     enabled: true

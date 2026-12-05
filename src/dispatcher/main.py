@@ -702,6 +702,12 @@ async def video_generation(request: Request) -> dict[str, Any]:
         except HTTPException:
             scheduler.finish_request()
             raise
+        except (httpx.HTTPError, ValueError) as exc:
+            scheduler.finish_request()
+            raise HTTPException(502, "ComfyUI image upload failed") from exc
+        except asyncio.CancelledError:
+            scheduler.finish_request()
+            raise
 
     workflow_path = model.i2v_video_workflow if input_image else model.video_workflow
     if not workflow_path:
